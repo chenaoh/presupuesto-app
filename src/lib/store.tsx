@@ -11,6 +11,12 @@ import {
 } from "react";
 import { STORAGE_KEY } from "./constants";
 import { currentPeriod, hashPassword, inPeriod, todayIso, uid } from "./format";
+import {
+  findOpeningBalanceTx,
+  isOpeningBalanceTx,
+  OPENING_BALANCE_NOTE,
+  openingIncomeCategoryId,
+} from "./opening";
 import { seedCategories, seedInstitutions } from "./seeds";
 import {
   cloudAcceptInvite,
@@ -281,6 +287,93 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const user = useMemo(
+    () => data.profiles.find((p) => p.id === data.sessionUserId) ?? null,
+    [data.profiles, data.sessionUserId],
+  );
+
+  // Cuentas antiguas: crea el ingreso "Saldo inicial" si falta.
+  useEffect(() => {
+    if (!ready || !user) return;
+    const missing = data.accounts.filter(
+      (a) =>
+        !a.isArchived &&
+        a.initialBalance > 0 &&
+        !findOpeningBalanceTx(data.transactions, a.id),
+    );
+    if (missing.length === 0) return;
+
+    const toCreate: Array<{
+      id: string;
+      workspaceId: string;
+      amount: number;
+      date: string;
+      categoryId: string;
+      accountId: string;
+      createdAt: string;
+      createdBy: string;
+    }> = [];
+
+    for (const acc of missing) {
+      const categoryId = openingIncomeCategoryId(data.categories, acc.workspaceId);
+      if (!categoryId) continue;
+      const createdAt = new Date().toISOString();
+      toCreate.push({
+        id: makeId("tx"),
+        workspaceId: acc.workspaceId,
+        amount: Math.round(acc.initialBalance),
+        date: (acc.createdAt || todayIso()).slice(0, 10),
+        categoryId,
+        accountId: acc.id,
+        createdAt,
+        createdBy: user.id,
+      });
+    }
+    if (toCreate.length === 0) return;
+
+    persist((prev) => {
+      const extra = toCreate
+        .filter((tx) => !findOpeningBalanceTx(prev.transactions, tx.accountId))
+        .map((tx) => ({
+          id: tx.id,
+          workspaceId: tx.workspaceId,
+          type: "income" as const,
+          amount: tx.amount,
+          date: tx.date,
+          note: OPENING_BALANCE_NOTE,
+          categoryId: tx.categoryId,
+          accountId: tx.accountId,
+          createdBy: tx.createdBy,
+          createdAt: tx.createdAt,
+        }));
+      if (extra.length === 0) return prev;
+      return { ...prev, transactions: [...extra, ...prev.transactions] };
+    });
+
+    for (const tx of toCreate) {
+      cloudWrite(() =>
+        createClient()!.from("transactions").insert({
+          id: tx.id,
+          workspace_id: tx.workspaceId,
+          type: "income",
+          amount: tx.amount,
+          date: tx.date,
+          note: OPENING_BALANCE_NOTE,
+          category_id: tx.categoryId,
+          account_id: tx.accountId,
+          to_account_id: null,
+          debt_id: null,
+          savings_goal_id: null,
+          recurring: false,
+          remind: false,
+          payment_method: null,
+          created_by: tx.createdBy,
+          created_at: tx.createdAt,
+        }),
+      );
+    }
+  }, [data.accounts, data.categories, data.transactions, persist, ready, user]);
+
   const refreshCloud = useCallback(async () => {
     const sb = createClient();
     if (!sb) return;
@@ -295,11 +388,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
     setData(appData);
   }, []);
-
-  const user = useMemo(
-    () => data.profiles.find((p) => p.id === data.sessionUserId) ?? null,
-    [data.profiles, data.sessionUserId],
-  );
 
   const myWorkspaces = useMemo(() => {
     if (!user) return [];
@@ -771,6 +859,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       initialBalance: number;
     }) => {
       if (!workspace) return "Selecciona un espacio.";
+      if (!user) return "Sesión inválida.";
       if (!input.name.trim()) return "Escribe un nombre para la cuenta.";
       if (!input.institutionId) {
         return "Selecciona una institución. Créala antes en Instituciones.";
@@ -779,11 +868,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         (i) => i.id === input.institutionId && i.workspaceId === workspace.id,
       );
       if (!inst) return "Institución no válida para este espacio.";
+      const opening = Math.round(input.initialBalance || 0);
+      if (opening > 0) {
+        const categoryId = openingIncomeCategoryId(data.categories, workspace.id);
+        if (!categoryId) {
+          return "No hay categoría de ingreso para registrar el saldo inicial.";
+        }
+      }
       const id = makeId("acc");
       const createdAt = new Date().toISOString();
-      persist((prev) => ({
-        ...prev,
-        accounts: [
+      const openingDate = createdAt.slice(0, 10);
+      const openingTxId = opening > 0 ? makeId("tx") : null;
+      const categoryId =
+        opening > 0 ? openingIncomeCategoryId(data.categories, workspace.id) : undefined;
+
+      persist((prev) => {
+        const accounts = [
           ...prev.accounts,
           {
             id,
@@ -791,12 +891,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
             name: input.name.trim(),
             institutionId: input.institutionId,
             accountType: input.accountType,
-            initialBalance: input.initialBalance || 0,
+            initialBalance: opening,
             isArchived: false,
             createdAt,
           },
-        ],
-      }));
+        ];
+        let transactions = prev.transactions;
+        if (openingTxId && categoryId && opening > 0) {
+          transactions = [
+            {
+              id: openingTxId,
+              workspaceId: workspace.id,
+              type: "income" as const,
+              amount: opening,
+              date: openingDate,
+              note: OPENING_BALANCE_NOTE,
+              categoryId,
+              accountId: id,
+              createdBy: user.id,
+              createdAt,
+            },
+            ...transactions,
+          ];
+        }
+        return { ...prev, accounts, transactions };
+      });
       cloudWrite(() =>
         createClient()!.from("accounts").insert({
           id,
@@ -804,14 +923,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
           name: input.name.trim(),
           institution_id: input.institutionId,
           account_type: input.accountType,
-          initial_balance: input.initialBalance || 0,
+          initial_balance: opening,
           is_archived: false,
           created_at: createdAt,
         }),
       );
+      if (openingTxId && categoryId && opening > 0) {
+        cloudWrite(() =>
+          createClient()!.from("transactions").insert({
+            id: openingTxId,
+            workspace_id: workspace.id,
+            type: "income",
+            amount: opening,
+            date: openingDate,
+            note: OPENING_BALANCE_NOTE,
+            category_id: categoryId,
+            account_id: id,
+            to_account_id: null,
+            debt_id: null,
+            savings_goal_id: null,
+            recurring: false,
+            remind: false,
+            payment_method: null,
+            created_by: user.id,
+            created_at: createdAt,
+          }),
+        );
+      }
       return null;
     },
-    [data.institutions, persist, workspace],
+    [data.categories, data.institutions, persist, user, workspace],
   );
 
   const archiveAccount = useCallback(
@@ -832,7 +973,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const deleteAccount = useCallback(
     (id: string) => {
       const linked = data.transactions.some(
-        (t) => t.accountId === id || t.toAccountId === id,
+        (t) =>
+          (t.accountId === id || t.toAccountId === id) && !isOpeningBalanceTx(t),
       );
       if (linked) {
         return "No se puede eliminar: la cuenta tiene movimientos. Archívala o bórralos antes.";
@@ -842,10 +984,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (linkedDebt || linkedGoal) {
         return "No se puede eliminar: está asociada a una deuda o meta. Quita la asociación primero.";
       }
+      const openingIds = data.transactions
+        .filter((t) => t.accountId === id && isOpeningBalanceTx(t))
+        .map((t) => t.id);
       persist((prev) => ({
         ...prev,
         accounts: prev.accounts.filter((a) => a.id !== id),
+        transactions: prev.transactions.filter(
+          (t) => !(t.accountId === id && isOpeningBalanceTx(t)),
+        ),
       }));
+      for (const txId of openingIds) {
+        cloudWrite(() => createClient()!.from("transactions").delete().eq("id", txId));
+      }
       cloudWrite(() => createClient()!.from("accounts").delete().eq("id", id));
       return null;
     },
@@ -859,19 +1010,71 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ) => {
       const acc = data.accounts.find((a) => a.id === id);
       if (!acc) return "Cuenta no encontrada.";
+      if (!user) return "Sesión inválida.";
       if (patch.name !== undefined && !patch.name.trim()) return "Nombre inválido.";
-      persist((prev) => ({
-        ...prev,
-        accounts: prev.accounts.map((a) =>
+
+      const nextOpening =
+        patch.initialBalance !== undefined
+          ? Math.round(patch.initialBalance || 0)
+          : undefined;
+      if (nextOpening !== undefined && nextOpening > 0) {
+        const categoryId = openingIncomeCategoryId(data.categories, acc.workspaceId);
+        if (!categoryId) {
+          return "No hay categoría de ingreso para registrar el saldo inicial.";
+        }
+      }
+
+      const existingOpening = findOpeningBalanceTx(data.transactions, id);
+      const categoryId = openingIncomeCategoryId(data.categories, acc.workspaceId);
+      const openingDate = (acc.createdAt || todayIso()).slice(0, 10);
+      const newOpeningId =
+        nextOpening !== undefined && nextOpening > 0 && !existingOpening
+          ? makeId("tx")
+          : null;
+
+      persist((prev) => {
+        const accounts = prev.accounts.map((a) =>
           a.id === id
             ? {
                 ...a,
                 ...patch,
                 name: patch.name?.trim() ?? a.name,
+                initialBalance:
+                  nextOpening !== undefined ? nextOpening : a.initialBalance,
               }
             : a,
-        ),
-      }));
+        );
+        let transactions = prev.transactions;
+        if (nextOpening !== undefined) {
+          if (nextOpening <= 0) {
+            transactions = transactions.filter(
+              (t) => !(t.accountId === id && isOpeningBalanceTx(t)),
+            );
+          } else if (existingOpening) {
+            transactions = transactions.map((t) =>
+              t.id === existingOpening.id ? { ...t, amount: nextOpening } : t,
+            );
+          } else if (newOpeningId && categoryId) {
+            transactions = [
+              {
+                id: newOpeningId,
+                workspaceId: acc.workspaceId,
+                type: "income" as const,
+                amount: nextOpening,
+                date: openingDate,
+                note: OPENING_BALANCE_NOTE,
+                categoryId,
+                accountId: id,
+                createdBy: user.id,
+                createdAt: new Date().toISOString(),
+              },
+              ...transactions,
+            ];
+          }
+        }
+        return { ...prev, accounts, transactions };
+      });
+
       cloudWrite(() =>
         createClient()!
           .from("accounts")
@@ -882,14 +1085,50 @@ export function AppProvider({ children }: { children: ReactNode }) {
               : {}),
             ...(patch.accountType !== undefined ? { account_type: patch.accountType } : {}),
             ...(patch.initialBalance !== undefined
-              ? { initial_balance: patch.initialBalance }
+              ? { initial_balance: nextOpening ?? 0 }
               : {}),
           })
           .eq("id", id),
       );
+
+      if (nextOpening !== undefined) {
+        if (nextOpening <= 0 && existingOpening) {
+          cloudWrite(() =>
+            createClient()!.from("transactions").delete().eq("id", existingOpening.id),
+          );
+        } else if (existingOpening && nextOpening > 0) {
+          cloudWrite(() =>
+            createClient()!
+              .from("transactions")
+              .update({ amount: nextOpening })
+              .eq("id", existingOpening.id),
+          );
+        } else if (newOpeningId && categoryId && nextOpening > 0) {
+          cloudWrite(() =>
+            createClient()!.from("transactions").insert({
+              id: newOpeningId,
+              workspace_id: acc.workspaceId,
+              type: "income",
+              amount: nextOpening,
+              date: openingDate,
+              note: OPENING_BALANCE_NOTE,
+              category_id: categoryId,
+              account_id: id,
+              to_account_id: null,
+              debt_id: null,
+              savings_goal_id: null,
+              recurring: false,
+              remind: false,
+              payment_method: null,
+              created_by: user.id,
+              created_at: new Date().toISOString(),
+            }),
+          );
+        }
+      }
       return null;
     },
-    [data.accounts, persist],
+    [data.accounts, data.categories, data.transactions, persist, user],
   );
 
   const personalWorkspace = useCallback(() => {
@@ -1141,6 +1380,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (existing.createdBy !== user.id) {
         return "Solo puedes editar movimientos que creaste tú.";
       }
+      if (isOpeningBalanceTx(existing)) {
+        return "El saldo inicial se edita desde Cuentas (campo saldo inicial).";
+      }
 
       const personal = myWorkspaces.find((w) => w.type === "personal");
       const targetId = input.targetWorkspaceId || existing.workspaceId || personal?.id;
@@ -1283,6 +1525,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!tx) return "Movimiento no encontrado.";
       if (tx.createdBy !== user.id) {
         return "Solo puedes eliminar movimientos que creaste tú.";
+      }
+      if (isOpeningBalanceTx(tx)) {
+        return "El saldo inicial se edita o elimina desde Cuentas (campo saldo inicial).";
       }
       persist((prev) => {
         const current = prev.transactions.find((t) => t.id === id);
@@ -1895,7 +2140,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!account) return 0;
       let balance = account.initialBalance;
       for (const tx of data.transactions) {
-        if (tx.type === "income" && tx.accountId === accountId) balance += tx.amount;
+        if (tx.type === "income" && tx.accountId === accountId) {
+          // El saldo inicial ya está en account.initialBalance.
+          if (isOpeningBalanceTx(tx)) continue;
+          balance += tx.amount;
+        }
         if (tx.type === "expense" && tx.accountId === accountId) balance -= tx.amount;
         if (tx.type === "debt_payment" && tx.accountId === accountId) balance -= tx.amount;
         if (tx.type === "savings_contribution" && tx.accountId === accountId) {

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bell } from "lucide-react";
 import { Modal } from "@/components/Modal";
-import { currentPeriod, formatMoney } from "@/lib/format";
+import { formatMoney } from "@/lib/format";
 import {
   dueRecurringThisMonth,
   readDismissedReminders,
@@ -31,29 +31,42 @@ export function RecurringReminders() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dismissTick, setDismissTick] = useState(0);
-  const { year, month } = currentPeriod();
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 60_000);
+    const onFocus = () => setNowTick(Date.now());
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, []);
+
+  const now = useMemo(() => new Date(nowTick), [nowTick]);
 
   const due = useMemo(() => {
     if (!user) return [];
-    return dueRecurringThisMonth(data.transactions, user.id, data.categories);
-  }, [data.categories, data.transactions, user]);
+    return dueRecurringThisMonth(data.transactions, user.id, data.categories, now);
+  }, [data.categories, data.transactions, now, user]);
 
   const remaining = useMemo(() => {
-    if (!user) return [];
-    const dismissed = readDismissedReminders(user.id, year, month);
-    if (dismissed.has("*")) return [];
-    return due.filter((item) => !dismissed.has(item.key));
-  }, [due, month, user, year, dismissTick]);
+    if (!user || due.length === 0) return [];
+    return due.filter((item) => {
+      const d = readDismissedReminders(user.id, item.targetYear, item.targetMonth);
+      return !d.has("*") && !d.has(item.key);
+    });
+  }, [due, user, dismissTick]);
 
   useEffect(() => subscribeReminders(() => setDismissTick((n) => n + 1)), []);
 
   useEffect(() => {
     if (!ready || !user || remaining.length === 0) return;
-    const stamp = `${user.id}:${year}-${month}`;
+    const stamp = `${user.id}:${now.toISOString().slice(0, 10)}`;
     if (lastAutoOpenStamp === stamp) return;
     lastAutoOpenStamp = stamp;
     setOpen(true);
-  }, [month, ready, remaining.length, user, year]);
+  }, [now, ready, remaining.length, user]);
 
   useEffect(() => {
     function onOpen() {
@@ -65,12 +78,23 @@ export function RecurringReminders() {
   }, []);
 
   const persistDismiss = useCallback(
-    (keys: string[], all = false) => {
+    (items: Array<{ key: string; targetYear: number; targetMonth: number }>, all = false) => {
       if (!user) return;
-      writeDismissedReminders(user.id, year, month, keys, all);
+      const byMonth = new Map<string, string[]>();
+      for (const item of items) {
+        const k = `${item.targetYear}-${item.targetMonth}`;
+        const list = byMonth.get(k) ?? [];
+        list.push(item.key);
+        byMonth.set(k, list);
+      }
+      for (const [ym, keys] of byMonth) {
+        const [y, m] = ym.split("-").map(Number);
+        const prev = [...readDismissedReminders(user.id, y, m)].filter((k) => k !== "*");
+        writeDismissedReminders(user.id, y, m, [...new Set([...prev, ...keys])], all);
+      }
       setDismissTick((n) => n + 1);
     },
-    [month, user, year],
+    [user],
   );
 
   async function repeatOne(sourceId: string) {
@@ -83,15 +107,17 @@ export function RecurringReminders() {
     }
   }
 
-  function skipOne(key: string) {
-    if (!user) return;
-    const prev = [...readDismissedReminders(user.id, year, month)].filter((k) => k !== "*");
-    persistDismiss([...prev, key]);
+  function skipOne(key: string, targetYear: number, targetMonth: number) {
+    persistDismiss([{ key, targetYear, targetMonth }]);
   }
 
   function skipAll() {
     persistDismiss(
-      remaining.map((item) => item.key),
+      remaining.map((item) => ({
+        key: item.key,
+        targetYear: item.targetYear,
+        targetMonth: item.targetMonth,
+      })),
       true,
     );
     setOpen(false);
@@ -103,17 +129,17 @@ export function RecurringReminders() {
     <Modal
       open={open}
       onClose={() => setOpen(false)}
-      title="Pagos de este mes"
+      title="Recordatorios de pago"
       variant="sheet"
     >
       {remaining.length === 0 ? (
         <p className="muted text-sm">
-          No hay recordatorios pendientes este mes.
+          No hay recordatorios para hoy. Avisamos el día anterior y el mismo día del pago.
         </p>
       ) : (
         <div className="space-y-3">
           <p className="muted text-sm">
-            Marcaste estos movimientos para recordarte y aún no hay uno en este mes.
+            Estos pagos suelen caer alrededor de hoy y aún no los registraste este ciclo.
           </p>
           <ul className="space-y-2">
             {remaining.map((item) => (
@@ -129,6 +155,7 @@ export function RecurringReminders() {
                     <p className="muted text-[11px]">
                       {TYPE_LABELS[item.type] ?? item.type}
                       {item.categoryName ? ` · ${item.categoryName}` : ""}
+                      {` · día ${item.dueDay}`}
                     </p>
                   </div>
                   <p className="shrink-0 text-sm font-bold tabular-nums">
@@ -147,7 +174,7 @@ export function RecurringReminders() {
                   <button
                     type="button"
                     className="btn btn-ghost text-xs"
-                    onClick={() => skipOne(item.key)}
+                    onClick={() => skipOne(item.key, item.targetYear, item.targetMonth)}
                   >
                     Ya lo pagué
                   </button>
@@ -167,16 +194,22 @@ export function RecurringReminders() {
 
 export function RemindersBellButton({ className }: { className?: string }) {
   const { user, data } = useApp();
-  const { year, month } = currentPeriod();
   const [tick, setTick] = useState(0);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   useEffect(() => subscribeReminders(() => setTick((n) => n + 1)), []);
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const now = useMemo(() => new Date(nowTick), [nowTick]);
   const count = useMemo(() => {
     if (!user) return 0;
-    const due = dueRecurringThisMonth(data.transactions, user.id, data.categories);
-    const dismissed = readDismissedReminders(user.id, year, month);
-    if (dismissed.has("*")) return 0;
-    return due.filter((item) => !dismissed.has(item.key)).length;
-  }, [data.categories, data.transactions, month, tick, user, year]);
+    const due = dueRecurringThisMonth(data.transactions, user.id, data.categories, now);
+    return due.filter((item) => {
+      const dismissed = readDismissedReminders(user.id, item.targetYear, item.targetMonth);
+      return !dismissed.has("*") && !dismissed.has(item.key);
+    }).length;
+  }, [data.categories, data.transactions, now, tick, user]);
 
   return (
     <button

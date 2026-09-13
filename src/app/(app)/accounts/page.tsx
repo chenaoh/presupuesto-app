@@ -7,6 +7,7 @@ import { Modal } from "@/components/Modal";
 import { NumericInput } from "@/components/NumericInput";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { ACCOUNT_TYPE_LABELS } from "@/lib/constants";
+import { OPENING_BALANCE_NOTE } from "@/lib/opening";
 import { accountColor } from "@/lib/colors";
 import { formatDate, formatMoney } from "@/lib/format";
 import { filterTxs } from "@/lib/insights";
@@ -82,12 +83,22 @@ export default function AccountsPage() {
 
   const historyTxs = useMemo(() => {
     if (!historyAccount) return [];
-    return filterTxs(workspaceTransactions(), range)
-      .filter(
-        (t) => t.accountId === historyAccount.id || t.toAccountId === historyAccount.id,
-      )
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [historyAccount, range, workspaceTransactions]);
+    const inPeriodTxs = filterTxs(workspaceTransactions(), range).filter(
+      (t) => t.accountId === historyAccount.id || t.toAccountId === historyAccount.id,
+    );
+    const opening = data.transactions.find(
+      (t) =>
+        t.accountId === historyAccount.id &&
+        t.type === "income" &&
+        t.note.trim() === OPENING_BALANCE_NOTE,
+    );
+    const rest = inPeriodTxs
+      .filter((t) => !opening || t.id !== opening.id)
+      .sort(
+        (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt),
+      );
+    return opening ? [opening, ...rest] : rest;
+  }, [data.transactions, historyAccount, range, workspaceTransactions]);
 
   function closeForm() {
     setFormOpen(false);
@@ -530,6 +541,8 @@ export default function AccountsPage() {
               let flowLabel = String(t.type);
               if (t.type === "transfer" && from && to) {
                 flowLabel = `De ${from.name} → ${to.name}`;
+              } else if (t.note.trim() === OPENING_BALANCE_NOTE) {
+                flowLabel = "Saldo inicial";
               } else if (leaving) flowLabel = "Salida";
               else if (entering) flowLabel = "Entrada";
               return (
