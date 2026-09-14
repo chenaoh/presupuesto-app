@@ -266,6 +266,7 @@ function mapTx(row: {
   recurring?: boolean | null;
   remind?: boolean | null;
   remind_day?: number | null;
+  remind_date?: string | null;
   payment_method?: string | null;
   created_by: string;
   created_at: string;
@@ -288,6 +289,7 @@ function mapTx(row: {
       typeof row.remind_day === "number" && row.remind_day >= 1 && row.remind_day <= 31
         ? row.remind_day
         : undefined,
+    remindDate: row.remind_date ? String(row.remind_date).slice(0, 10) : undefined,
     paymentMethod: (row.payment_method as Transaction["paymentMethod"]) || undefined,
     createdBy: row.created_by,
     createdAt: row.created_at,

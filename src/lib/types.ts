@@ -157,10 +157,12 @@ export interface Transaction {
   savingsGoalId?: string;
   /** Si es true, aparece fácil de repetir (arriendo, Netflix, etc.). */
   recurring?: boolean;
-  /** Si es true (y es recurrente), avisa si aún no se registró este mes. */
+  /** Si es true (y es recurrente), avisa si aún no se registró. */
   remind?: boolean;
-  /** Día del mes (1–31) para el aviso; si falta, se usa el día de `date`. */
+  /** Día del mes (1–31) para el aviso; si falta, se usa el día de `remindDate` o `date`. */
   remindDay?: number;
+  /** Primera fecha (YYYY-MM-DD) del recordatorio; incluye año. Luego se repite ese día cada mes. */
+  remindDate?: string;
   /** Cómo se pagó (opcional). */
   paymentMethod?: PaymentMethod;
   createdBy: string;

@@ -62,7 +62,7 @@ export default function TransactionsPage() {
   const [savingsGoalId, setSavingsGoalId] = useState("");
   const [recurring, setRecurring] = useState(false);
   const [remind, setRemind] = useState(false);
-  const [remindDay, setRemindDay] = useState(todayIso().slice(8, 10));
+  const [remindDate, setRemindDate] = useState(todayIso());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">("");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -265,7 +265,7 @@ export default function TransactionsPage() {
     setSavingsGoalId("");
     setRecurring(false);
     setRemind(false);
-    setRemindDay(todayIso().slice(8, 10));
+    setRemindDate(todayIso());
     setPaymentMethod("");
     setEditingId(null);
     setError(null);
@@ -305,12 +305,12 @@ export default function TransactionsPage() {
     setSavingsGoalId(tx.savingsGoalId ?? "");
     setRecurring(Boolean(tx.recurring));
     setRemind(Boolean(tx.recurring) && Boolean(tx.remind));
-    setRemindDay(
-      String(
-        tx.remindDay ??
-          Number(tx.date.slice(8, 10)) ??
-          Number(todayIso().slice(8, 10)),
-      ).padStart(2, "0"),
+    setRemindDate(
+      tx.remindDate ||
+        (tx.remindDay
+          ? `${tx.date.slice(0, 8)}${String(tx.remindDay).padStart(2, "0")}`
+          : tx.date) ||
+        todayIso(),
     );
     setPaymentMethod(tx.paymentMethod ?? "");
     setError(null);
@@ -352,7 +352,7 @@ export default function TransactionsPage() {
       targetWorkspaceId,
       recurring,
       remind: recurring && remind,
-      remindDay: recurring && remind ? Number(remindDay) || undefined : undefined,
+      remindDate: recurring && remind ? remindDate || undefined : undefined,
       paymentMethod: paymentMethod || undefined,
     };
 
@@ -801,7 +801,11 @@ export default function TransactionsPage() {
                 label="Recordatorio"
                 value={
                   detailTx.recurring && detailTx.remind
-                    ? `Sí · día ${detailTx.remindDay ?? Number(detailTx.date.slice(8, 10))}`
+                    ? detailTx.remindDate
+                      ? `Sí · desde ${formatDate(detailTx.remindDate)} (día ${
+                          detailTx.remindDay ?? Number(detailTx.remindDate.slice(8, 10))
+                        })`
+                      : `Sí · día ${detailTx.remindDay ?? Number(detailTx.date.slice(8, 10))}`
                     : "No"
                 }
               />
@@ -1073,8 +1077,8 @@ export default function TransactionsPage() {
                 setRecurring(next);
                 if (!next) {
                   setRemind(false);
-                } else if (!remindDay) {
-                  setRemindDay(date.slice(8, 10) || todayIso().slice(8, 10));
+                } else if (!remindDate) {
+                  setRemindDate(date || todayIso());
                 }
               }}
             />
@@ -1090,7 +1094,7 @@ export default function TransactionsPage() {
                     const next = e.target.checked;
                     setRemind(next);
                     if (next) {
-                      setRemindDay((prev) => prev || date.slice(8, 10) || todayIso().slice(8, 10));
+                      setRemindDate((prev) => prev || date || todayIso());
                     }
                   }}
                 />
@@ -1098,24 +1102,17 @@ export default function TransactionsPage() {
               </label>
               {remind && (
                 <div>
-                  <label className="label">Día del mes para el aviso</label>
-                  <select
-                    className="select"
-                    value={remindDay}
-                    onChange={(e) => setRemindDay(e.target.value)}
+                  <label className="label">Fecha del recordatorio</label>
+                  <input
+                    className="input"
+                    type="date"
+                    value={remindDate}
+                    onChange={(e) => setRemindDate(e.target.value)}
                     required
-                  >
-                    {Array.from({ length: 31 }, (_, i) => {
-                      const day = String(i + 1).padStart(2, "0");
-                      return (
-                        <option key={day} value={day}>
-                          Día {i + 1}
-                        </option>
-                      );
-                    })}
-                  </select>
+                  />
                   <p className="muted mt-1 text-[11px]">
-                    Te avisaremos el día anterior y ese mismo día de cada mes.
+                    Elige día, mes y año. Avisaremos el día anterior y ese mismo día; luego se
+                    repite cada mes a partir de esa fecha.
                   </p>
                 </div>
               )}
