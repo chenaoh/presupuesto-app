@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { STORAGE_KEY } from "./constants";
-import { currentPeriod, hashPassword, inPeriod, todayIso, uid } from "./format";
+import { currentPeriod, hashPassword, inPeriod, parseLocalDate, todayIso, uid } from "./format";
 import {
   findOpeningBalanceTx,
   isOpeningBalanceTx,
@@ -58,6 +58,20 @@ function makeId(prefix: string) {
   return cloudEnabled() ? newEntityId() : uid(prefix);
 }
 
+function resolveRemindDay(
+  recurring: boolean,
+  remind: boolean,
+  remindDay: number | undefined,
+  date: string,
+): number | undefined {
+  if (!recurring || !remind) return undefined;
+  if (typeof remindDay === "number" && remindDay >= 1 && remindDay <= 31) {
+    return Math.round(remindDay);
+  }
+  const d = parseLocalDate(date).getDate();
+  return d >= 1 && d <= 31 ? d : undefined;
+}
+
 /** En cloud los ids deben ser UUID; los locales tipo `bud_…` fallan al guardar. */
 function ensurePersistedId(id: string | undefined, prefix: string) {
   if (!id) return makeId(prefix);
@@ -87,6 +101,7 @@ type CreateTransactionInput = {
   targetWorkspaceId?: string;
   recurring?: boolean;
   remind?: boolean;
+  remindDay?: number;
   paymentMethod?: PaymentMethod;
 };
 
@@ -1301,20 +1316,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      const txDate = input.date || todayIso();
+      const recurring = Boolean(input.recurring);
+      const remind = recurring && Boolean(input.remind);
       const tx: Transaction = {
         id: makeId("tx"),
         workspaceId: targetId,
         type: input.type,
         amount: Math.round(input.amount),
-        date: input.date || todayIso(),
+        date: txDate,
         note: input.note?.trim() || "",
         categoryId: input.categoryId,
         accountId: input.accountId,
         toAccountId: input.toAccountId,
         debtId: input.debtId,
         savingsGoalId: input.savingsGoalId,
-        recurring: Boolean(input.recurring),
-        remind: Boolean(input.recurring) && Boolean(input.remind),
+        recurring,
+        remind,
+        remindDay: resolveRemindDay(recurring, remind, input.remindDay, txDate),
         paymentMethod: input.paymentMethod,
         createdBy: user.id,
         createdAt: new Date().toISOString(),
@@ -1351,6 +1370,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           savings_goal_id: tx.savingsGoalId ?? null,
           recurring: Boolean(tx.recurring),
           remind: Boolean(tx.remind),
+          remind_day: tx.remindDay ?? null,
           payment_method: tx.paymentMethod ?? null,
           created_by: tx.createdBy,
           created_at: tx.createdAt,
@@ -1443,20 +1463,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      const nextDate = input.date || existing.date;
+      const recurring = Boolean(input.recurring);
+      const remind = recurring && Boolean(input.remind);
       const next: Transaction = {
         ...existing,
         workspaceId: targetId,
         type: input.type,
         amount: Math.round(input.amount),
-        date: input.date || existing.date,
+        date: nextDate,
         note: input.note?.trim() || "",
         categoryId: input.categoryId,
         accountId: input.accountId,
         toAccountId: input.toAccountId,
         debtId: input.debtId,
         savingsGoalId: input.savingsGoalId,
-        recurring: Boolean(input.recurring),
-        remind: Boolean(input.recurring) && Boolean(input.remind),
+        recurring,
+        remind,
+        remindDay: resolveRemindDay(recurring, remind, input.remindDay, nextDate),
         paymentMethod: input.paymentMethod,
       };
 
@@ -1498,6 +1522,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             savings_goal_id: next.savingsGoalId ?? null,
             recurring: Boolean(next.recurring),
             remind: Boolean(next.remind),
+            remind_day: next.remindDay ?? null,
             payment_method: next.paymentMethod ?? null,
           })
           .eq("id", id),
@@ -1557,14 +1582,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ...prev,
         transactions: prev.transactions.map((t) =>
           t.id === id
-            ? { ...t, recurring, remind: recurring ? Boolean(t.remind) : false }
+            ? {
+                ...t,
+                recurring,
+                remind: recurring ? Boolean(t.remind) : false,
+                remindDay: recurring && t.remind ? t.remindDay : undefined,
+              }
             : t,
         ),
       }));
       cloudWrite(() =>
         createClient()!
           .from("transactions")
-          .update(recurring ? { recurring: true } : { recurring: false, remind: false })
+          .update(
+            recurring
+              ? { recurring: true }
+              : { recurring: false, remind: false, remind_day: null },
+          )
           .eq("id", id),
       );
     },
@@ -1593,6 +1627,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         targetWorkspaceId: original.workspaceId,
         recurring: original.recurring ?? true,
         remind: Boolean(original.recurring) && Boolean(original.remind),
+        remindDay: original.remindDay,
         paymentMethod: original.paymentMethod,
       });
     },

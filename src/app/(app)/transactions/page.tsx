@@ -62,6 +62,7 @@ export default function TransactionsPage() {
   const [savingsGoalId, setSavingsGoalId] = useState("");
   const [recurring, setRecurring] = useState(false);
   const [remind, setRemind] = useState(false);
+  const [remindDay, setRemindDay] = useState(todayIso().slice(8, 10));
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">("");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -264,6 +265,7 @@ export default function TransactionsPage() {
     setSavingsGoalId("");
     setRecurring(false);
     setRemind(false);
+    setRemindDay(todayIso().slice(8, 10));
     setPaymentMethod("");
     setEditingId(null);
     setError(null);
@@ -303,6 +305,13 @@ export default function TransactionsPage() {
     setSavingsGoalId(tx.savingsGoalId ?? "");
     setRecurring(Boolean(tx.recurring));
     setRemind(Boolean(tx.recurring) && Boolean(tx.remind));
+    setRemindDay(
+      String(
+        tx.remindDay ??
+          Number(tx.date.slice(8, 10)) ??
+          Number(todayIso().slice(8, 10)),
+      ).padStart(2, "0"),
+    );
     setPaymentMethod(tx.paymentMethod ?? "");
     setError(null);
     setFormOpen(true);
@@ -343,6 +352,7 @@ export default function TransactionsPage() {
       targetWorkspaceId,
       recurring,
       remind: recurring && remind,
+      remindDay: recurring && remind ? Number(remindDay) || undefined : undefined,
       paymentMethod: paymentMethod || undefined,
     };
 
@@ -789,7 +799,11 @@ export default function TransactionsPage() {
               <DetailRow label="Recurrente" value={detailTx.recurring ? "Sí" : "No"} />
               <DetailRow
                 label="Recordatorio"
-                value={detailTx.recurring && detailTx.remind ? "Sí" : "No"}
+                value={
+                  detailTx.recurring && detailTx.remind
+                    ? `Sí · día ${detailTx.remindDay ?? Number(detailTx.date.slice(8, 10))}`
+                    : "No"
+                }
               />
               <DetailRow label="Espacio" value={workspaceLabel(detailTx.workspaceId)} />
               <DetailRow label="Registrado por" value={memberName(detailTx.createdBy)} />
@@ -817,6 +831,8 @@ export default function TransactionsPage() {
         onClose={closeForm}
         title={editingId ? "Editar movimiento" : "Nuevo movimiento"}
         hideFooter
+        closeOnOutsideClick={false}
+        closeOnEscape={false}
       >
         <form onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-2">
           <div>
@@ -1055,20 +1071,55 @@ export default function TransactionsPage() {
               onChange={(e) => {
                 const next = e.target.checked;
                 setRecurring(next);
-                if (!next) setRemind(false);
+                if (!next) {
+                  setRemind(false);
+                } else if (!remindDay) {
+                  setRemindDay(date.slice(8, 10) || todayIso().slice(8, 10));
+                }
               }}
             />
             Marcar como recurrente (arriendo, suscripciones, etc.)
           </label>
           {recurring && (
-            <label className="flex items-center gap-2 text-xs font-medium sm:col-span-2">
-              <input
-                type="checkbox"
-                checked={remind}
-                onChange={(e) => setRemind(e.target.checked)}
-              />
-              Recordarme este mes si aún no lo registro
-            </label>
+            <div className="space-y-2 sm:col-span-2">
+              <label className="flex items-center gap-2 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  checked={remind}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setRemind(next);
+                    if (next) {
+                      setRemindDay((prev) => prev || date.slice(8, 10) || todayIso().slice(8, 10));
+                    }
+                  }}
+                />
+                Definir fecha de recordatorio
+              </label>
+              {remind && (
+                <div>
+                  <label className="label">Día del mes para el aviso</label>
+                  <select
+                    className="select"
+                    value={remindDay}
+                    onChange={(e) => setRemindDay(e.target.value)}
+                    required
+                  >
+                    {Array.from({ length: 31 }, (_, i) => {
+                      const day = String(i + 1).padStart(2, "0");
+                      return (
+                        <option key={day} value={day}>
+                          Día {i + 1}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <p className="muted mt-1 text-[11px]">
+                    Te avisaremos el día anterior y ese mismo día de cada mes.
+                  </p>
+                </div>
+              )}
+            </div>
           )}
           {error && <p className="text-xs text-danger sm:col-span-2">{error}</p>}
           <div className="sm:col-span-2">

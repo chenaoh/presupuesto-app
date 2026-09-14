@@ -159,6 +159,8 @@ export interface Transaction {
   recurring?: boolean;
   /** Si es true (y es recurrente), avisa si aún no se registró este mes. */
   remind?: boolean;
+  /** Día del mes (1–31) para el aviso; si falta, se usa el día de `date`. */
+  remindDay?: number;
   /** Cómo se pagó (opcional). */
   paymentMethod?: PaymentMethod;
   createdBy: string;

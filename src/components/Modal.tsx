@@ -12,6 +12,10 @@ type Props = {
   children: ReactNode;
   variant?: "dialog" | "sheet";
   hideFooter?: boolean;
+  /** Si es false, el clic en el fondo no cierra el modal. Por defecto true. */
+  closeOnOutsideClick?: boolean;
+  /** Si es false, Escape no cierra el modal. Por defecto true. */
+  closeOnEscape?: boolean;
 };
 
 export function Modal({
@@ -21,6 +25,8 @@ export function Modal({
   children,
   variant = "dialog",
   hideFooter = false,
+  closeOnOutsideClick = true,
+  closeOnEscape = true,
 }: Props) {
   const [mounted, setMounted] = useState(false);
   const isSheet = variant === "sheet";
@@ -34,25 +40,29 @@ export function Modal({
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && closeOnEscape) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => {
       document.body.style.overflow = prev;
       window.removeEventListener("keydown", onKey);
     };
-  }, [open, onClose]);
+  }, [open, onClose, closeOnEscape]);
 
   if (!open || !mounted) return null;
 
   return createPortal(
     <div className={clsx("modal-root", isSheet && "is-sheet")} role="presentation">
-      <button
-        type="button"
-        className="modal-backdrop"
-        aria-label="Cerrar"
-        onClick={onClose}
-      />
+      {closeOnOutsideClick ? (
+        <button
+          type="button"
+          className="modal-backdrop"
+          aria-label="Cerrar"
+          onClick={onClose}
+        />
+      ) : (
+        <div className="modal-backdrop" aria-hidden />
+      )}
       <div
         role="dialog"
         aria-modal="true"

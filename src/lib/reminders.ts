@@ -79,13 +79,18 @@ function isLastDayOfMonth(d: Date) {
 export function reminderWindowForSource(
   sourceDate: string,
   now = new Date(),
+  remindDay?: number,
 ): {
   active: boolean;
   dueDay: number;
   targetYear: number;
   targetMonth: number;
 } | null {
-  const sourceDay = parseLocalDate(sourceDate).getDate();
+  const fromDate = parseLocalDate(sourceDate).getDate();
+  const sourceDay =
+    typeof remindDay === "number" && remindDay >= 1 && remindDay <= 31
+      ? remindDay
+      : fromDate;
   if (!sourceDay) return null;
 
   const y = now.getFullYear();
@@ -136,7 +141,7 @@ export function dueRecurringThisMonth(
 
   const due: RecurringDue[] = [];
   for (const [key, source] of latest) {
-    const window = reminderWindowForSource(source.date, now);
+    const window = reminderWindowForSource(source.date, now, source.remindDay);
     if (!window?.active) continue;
 
     const paid = txs.some(

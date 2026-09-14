@@ -27,7 +27,7 @@ const HELP_BY_PATH: Record<string, HelpTopic> = {
       "En la lista ves descripción, categoría y fecha; toca un movimiento para ver el detalle.",
       "Arriba ves el total de gastos del periodo; al filtrar por ingresos, transferencias u otro tipo, el total se actualiza.",
       "Al filtrar por categoría, las opciones se agrupan por espacio (Personal y compartidos).",
-      "Puedes marcar un movimiento como recurrente y, si quieres, activar recordatorio: avisará el día anterior y el mismo día del mes.",
+      "Puedes marcar un movimiento como recurrente y, si quieres, definir el día del mes para el recordatorio (avisa el día anterior y ese mismo día).",
       "Puedes indicar método de pago (efectivo, datáfono, transferencia…).",
       "Solo puedes editar o borrar los movimientos que creaste tú.",
     ],
