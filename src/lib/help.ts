@@ -10,8 +10,8 @@ const HELP_BY_PATH: Record<string, HelpTopic> = {
     title: "Inicio",
     summary: "Resumen del espacio y periodo activos: gastos por categoría, consejos y bolsillos.",
     steps: [
-      "Elige el espacio (personal o compartido) arriba.",
-      "Arriba y en el gráfico usan el mismo periodo: flechas, Semana/Mes/Año y los selectores mueven toda la vista de Inicio.",
+      "En tu espacio personal ves gasto personal, gasto de otros espacios y el total; el pastel es solo lo personal.",
+      "En un espacio compartido solo ves gastos e ingresos de ese espacio (no el personal).",
       "Toca una categoría o un trozo del gráfico para ver el detalle flotante; pulsa Ver o toca fuera para cerrar.",
       "Al entrar, verás recordatorios el día anterior y el mismo día del pago recurrente que marcaste para avisar.",
     ],

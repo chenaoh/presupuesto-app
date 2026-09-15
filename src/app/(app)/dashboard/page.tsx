@@ -110,11 +110,22 @@ export default function DashboardPage() {
   }, [previewCategoryId]);
 
   const currency = user?.currency ?? "COP";
+  const isPersonal = workspace?.type === "personal";
   const allWsTxs = workspaceTransactions();
   const txs = filterTxs(allWsTxs, activeRange);
   const compareTxs = filterTxs(allWsTxs, compareRange);
   const income = txs.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
-  const expense = txs.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0);
+  const expensePersonal = txs
+    .filter((t) => t.type === "expense" && t.workspaceId === workspace?.id)
+    .reduce((s, t) => s + t.amount, 0);
+  const expenseOtherSpaces = isPersonal
+    ? txs
+        .filter((t) => t.type === "expense" && t.workspaceId !== workspace?.id)
+        .reduce((s, t) => s + t.amount, 0)
+    : 0;
+  const expense = isPersonal ? expensePersonal + expenseOtherSpaces : expensePersonal;
+  /** En personal el pastel solo usa gastos del espacio personal; el total va en las tarjetas. */
+  const chartTxs = isPersonal ? txs.filter((t) => t.workspaceId === workspace?.id) : txs;
   const debtPayment = txs
     .filter((t) => t.type === "debt_payment")
     .reduce((s, t) => s + t.amount, 0);
@@ -131,7 +142,7 @@ export default function DashboardPage() {
     .map((c) => ({
       id: c.id,
       name: c.name,
-      value: txs
+      value: chartTxs
         .filter((t) => t.type === "expense" && t.categoryId === c.id)
         .reduce((s, t) => s + t.amount, 0),
       color: c.color,
@@ -260,20 +271,51 @@ export default function DashboardPage() {
         <p className="muted text-[11px]">Ingresos del periodo</p>
         <p className="text-sm font-bold text-income">{formatMoney(income, currency)}</p>
       </div>
-      <div className="card px-3 py-2.5">
-        <p className="muted text-[11px]">Gastos del periodo</p>
-        <p className="text-sm font-bold text-expense">{formatMoney(expense, currency)}</p>
-        {expenseDelta !== null && (
-          <p
-            className={`mt-0.5 text-[11px] font-semibold ${
-              expenseDelta > 0 ? "text-expense" : "text-income"
-            }`}
-          >
-            {expenseDelta > 0 ? "+" : ""}
-            {expenseDelta}% vs. periodo anterior
-          </p>
-        )}
-      </div>
+      {isPersonal ? (
+        <>
+          <div className="card px-3 py-2.5">
+            <p className="muted text-[11px]">Gasto personal</p>
+            <p className="text-sm font-bold text-expense">
+              {formatMoney(expensePersonal, currency)}
+            </p>
+          </div>
+          <div className="card px-3 py-2.5">
+            <p className="muted text-[11px]">Gasto otros espacios</p>
+            <p className="text-sm font-bold text-expense">
+              {formatMoney(expenseOtherSpaces, currency)}
+            </p>
+          </div>
+          <div className="card px-3 py-2.5">
+            <p className="muted text-[11px]">Gasto total</p>
+            <p className="text-sm font-bold text-expense">{formatMoney(expense, currency)}</p>
+            {expenseDelta !== null && (
+              <p
+                className={`mt-0.5 text-[11px] font-semibold ${
+                  expenseDelta > 0 ? "text-expense" : "text-income"
+                }`}
+              >
+                {expenseDelta > 0 ? "+" : ""}
+                {expenseDelta}% vs. periodo anterior
+              </p>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="card px-3 py-2.5">
+          <p className="muted text-[11px]">Gastos del periodo</p>
+          <p className="text-sm font-bold text-expense">{formatMoney(expense, currency)}</p>
+          {expenseDelta !== null && (
+            <p
+              className={`mt-0.5 text-[11px] font-semibold ${
+                expenseDelta > 0 ? "text-expense" : "text-income"
+              }`}
+            >
+              {expenseDelta > 0 ? "+" : ""}
+              {expenseDelta}% vs. periodo anterior
+            </p>
+          )}
+        </div>
+      )}
       {debtPayment > 0 && (
         <>
           <Link href="/transactions" className="card px-3 py-2.5">
@@ -444,9 +486,11 @@ export default function DashboardPage() {
             </ResponsiveContainer>
             <p className="pointer-events-none absolute inset-0 grid place-content-center text-center">
               <span className="text-[10px] font-semibold uppercase tracking-wide muted">
-                Gastos
+                {isPersonal ? "Personal" : "Gastos"}
               </span>
-              <span className="text-xs font-bold">{formatMoney(expense, currency)}</span>
+              <span className="text-xs font-bold">
+                {formatMoney(expensePersonal, currency)}
+              </span>
             </p>
           </div>
           <ul className="grid grid-cols-1 gap-0.5">
@@ -485,6 +529,13 @@ export default function DashboardPage() {
       {byCategory.length > 8 && (
         <p className="muted mt-1.5 text-[10px]">
           +{byCategory.length - 8} categorías más · toca el gráfico para ver detalle
+        </p>
+      )}
+      {isPersonal && expenseOtherSpaces > 0 && (
+        <p className="muted mt-2 text-xs">
+          Otros espacios {formatMoney(expenseOtherSpaces, currency)}
+          {" · "}
+          Total {formatMoney(expense, currency)}
         </p>
       )}
       {debtPayment > 0 && (
