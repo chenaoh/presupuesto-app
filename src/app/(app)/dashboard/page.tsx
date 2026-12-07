@@ -12,11 +12,9 @@ import { formatMoney, monthLabel } from "@/lib/format";
 import { buildTips, filterTxs } from "@/lib/insights";
 import {
   chartRangeCaption,
-  chartRangeFor,
   chartSpanTitle,
   rangeAnchorMonth,
-  shiftChartAnchor,
-  shiftRangeBack,
+  usePeriod,
   type ChartSpan,
 } from "@/lib/period";
 import { useApp } from "@/lib/store";
@@ -53,12 +51,20 @@ export default function DashboardPage() {
     workspaceTransactions,
   } = useApp();
   const [previewCategoryId, setPreviewCategoryId] = useState<string | null>(null);
-  const [chartSpan, setChartSpan] = useState<ChartSpan>("month");
-  const [chartAnchor, setChartAnchor] = useState(() => new Date());
+  // Periodo compartido con Movimientos, Cuentas y Consejos.
+  const {
+    mode: periodMode,
+    span: chartSpan,
+    anchorDate: chartAnchor,
+    range: activeRange,
+    compareRange,
+    setSpan: setChartSpan,
+    setAnchor: setChartAnchor,
+    shiftPeriod,
+    label: periodLabelText,
+  } = usePeriod();
   const gastosCardRef = useRef<HTMLElement>(null);
 
-  const activeRange = chartRangeFor(chartSpan, chartAnchor);
-  const compareRange = shiftRangeBack(activeRange);
   const { year, month } = rangeAnchorMonth(activeRange);
   const periodTitle =
     chartSpan === "year"
@@ -76,16 +82,16 @@ export default function DashboardPage() {
   })();
 
   function shiftActivePeriod(delta: number) {
-    setChartAnchor((d) => shiftChartAnchor(chartSpan, d, delta));
+    shiftPeriod(delta);
   }
 
   function setChartMonth(nextMonth: number) {
-    setChartAnchor((d) => new Date(d.getFullYear(), nextMonth, 1));
+    setChartAnchor(new Date(chartAnchor.getFullYear(), nextMonth, 1));
   }
 
   function setChartYear(nextYear: number) {
-    setChartAnchor((d) =>
-      chartSpan === "year" ? new Date(nextYear, 0, 1) : new Date(nextYear, d.getMonth(), 1),
+    setChartAnchor(
+      chartSpan === "year" ? new Date(nextYear, 0, 1) : new Date(nextYear, chartAnchor.getMonth(), 1),
     );
   }
 
@@ -344,7 +350,7 @@ export default function DashboardPage() {
               key={item.value}
               type="button"
               className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
-                chartSpan === item.value
+                periodMode !== "custom" && chartSpan === item.value
                   ? "bg-accent text-white"
                   : "muted hover:text-fg"
               }`}
@@ -362,6 +368,18 @@ export default function DashboardPage() {
         </Link>
       </div>
       <div data-chart-controls="" className="mb-3">
+        {periodMode === "custom" && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2">
+            <p className="muted min-w-0 text-xs capitalize">{periodLabelText}</p>
+            <button
+              type="button"
+              className="shrink-0 text-xs font-bold text-accent"
+              onClick={() => setChartSpan("month")}
+            >
+              Ver por mes
+            </button>
+          </div>
+        )}
         {chartSpan === "week" && (
           <div className="flex items-center justify-between gap-2">
             <button

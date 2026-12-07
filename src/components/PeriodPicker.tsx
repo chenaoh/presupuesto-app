@@ -1,38 +1,61 @@
 "use client";
 
 import { useState } from "react";
-import { CalendarDays, ChevronDown } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { Modal } from "@/components/Modal";
-import { usePeriod, type PeriodMode, type PeriodScope } from "@/lib/period";
+import { usePeriod } from "@/lib/period";
 
-const MODES: Array<{ value: PeriodMode; label: string }> = [
+const MODES: Array<{ value: "current" | "previous" | "custom"; label: string }> = [
   { value: "current", label: "Este mes" },
   { value: "previous", label: "Mes anterior" },
   { value: "custom", label: "Rango" },
 ];
 
-export function PeriodPicker({ compact, scope }: { compact?: boolean; scope: PeriodScope }) {
-  const { mode, label } = usePeriod(scope);
+/** El periodo es único: al cambiarlo aquí también cambia en Inicio, Movimientos, Cuentas y Consejos. */
+export function PeriodPicker({ compact }: { compact?: boolean }) {
+  const { mode, span, label, shortLabel, shiftPeriod } = usePeriod();
   const [open, setOpen] = useState(false);
 
   if (!compact) {
-    return <PeriodFields scope={scope} />;
+    return <PeriodFields />;
   }
 
-  const chip =
-    mode === "current" ? "Este mes" : mode === "previous" ? "Mes anterior" : "Rango";
+  const canStep = mode !== "custom";
+  const stepName = span === "week" ? "semana" : span === "year" ? "año" : "mes";
 
   return (
     <>
-      <button
-        type="button"
-        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold"
-        onClick={() => setOpen(true)}
-      >
-        <CalendarDays size={14} />
-        {chip}
-        <ChevronDown size={14} className="muted" />
-      </button>
+      <div className="inline-flex items-center gap-1">
+        {canStep && (
+          <button
+            type="button"
+            className="rounded-full p-1 muted hover:text-fg"
+            aria-label={`Ir al ${stepName} anterior`}
+            onClick={() => shiftPeriod(-1)}
+          >
+            <ChevronLeft size={18} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold capitalize"
+          onClick={() => setOpen(true)}
+        >
+          <CalendarDays size={14} />
+          {shortLabel}
+          <ChevronDown size={14} className="muted" />
+        </button>
+        {canStep && (
+          <button
+            type="button"
+            className="rounded-full p-1 muted hover:text-fg"
+            aria-label={`Ir al ${stepName} siguiente`}
+            onClick={() => shiftPeriod(1)}
+          >
+            <ChevronRight size={18} />
+          </button>
+        )}
+      </div>
       <Modal
         open={open}
         onClose={() => setOpen(false)}
@@ -40,15 +63,15 @@ export function PeriodPicker({ compact, scope }: { compact?: boolean; scope: Per
         variant="sheet"
         hideFooter
       >
-        <PeriodFields scope={scope} onApply={() => setOpen(false)} />
+        <PeriodFields onApply={() => setOpen(false)} />
         <p className="muted mt-2 text-[11px] capitalize">{label}</p>
       </Modal>
     </>
   );
 }
 
-function PeriodFields({ scope, onApply }: { scope: PeriodScope; onApply?: () => void }) {
-  const { mode, customFrom, customTo, setMode, setCustomRange } = usePeriod(scope);
+function PeriodFields({ onApply }: { onApply?: () => void }) {
+  const { mode, customFrom, customTo, setMode, setCustomRange } = usePeriod();
 
   return (
     <div className="space-y-3">

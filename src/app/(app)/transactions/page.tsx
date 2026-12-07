@@ -84,7 +84,7 @@ export default function TransactionsPage() {
   const { guard, dialog } = useRequireAccounts(
     "Para registrar un movimiento primero debes crear al menos una cuenta.",
   );
-  const { range, label: periodLabelText } = usePeriod("transactions");
+  const { range, label: periodLabelText } = usePeriod();
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -517,7 +517,7 @@ export default function TransactionsPage() {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <PeriodPicker compact scope="transactions" />
+        <PeriodPicker compact />
         <p className="muted text-[11px] capitalize">{periodLabelText}</p>
       </div>
 

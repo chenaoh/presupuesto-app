@@ -11,49 +11,55 @@ import {
 } from "react";
 import { monthLabel } from "./format";
 
-export type PeriodMode = "current" | "previous" | "custom";
+/** Cómo se interpreta el periodo para mostrarlo (chip / etiquetas). */
+export type PeriodMode = "current" | "previous" | "custom" | "other";
 
-export type PeriodScope = "dashboard" | "transactions" | "accounts" | "consejos";
+export type ChartSpan = "week" | "month" | "year";
 
 export type DateRange = {
   from: string;
   to: string;
 };
 
+/** Periodo único compartido por Inicio, Movimientos, Cuentas y Consejos. */
 type PeriodState = {
-  mode: PeriodMode;
+  span: ChartSpan;
+  /** Fecha de referencia (YYYY-MM-DD). null = hoy (se actualiza solo). */
+  anchor: string | null;
+  custom: boolean;
   customFrom: string;
   customTo: string;
 };
 
-type PeriodScopeValue = {
+type PeriodValue = {
   mode: PeriodMode;
+  span: ChartSpan;
+  anchorDate: Date;
   customFrom: string;
   customTo: string;
   range: DateRange;
   compareRange: DateRange;
   label: string;
+  shortLabel: string;
   monthTitle: string;
-  setMode: (mode: PeriodMode) => void;
+  setMode: (mode: "current" | "previous" | "custom") => void;
   setCustomRange: (from: string, to: string) => void;
-  shiftMonth: (delta: number) => void;
-};
-
-type PeriodContextValue = {
-  scopes: Record<PeriodScope, PeriodScopeValue>;
+  setSpan: (span: ChartSpan) => void;
+  setAnchor: (date: Date) => void;
+  shiftPeriod: (delta: number) => void;
 };
 
 const LEGACY_STORAGE_KEY = "presupuesto-app:period";
 
-const PERIOD_SCOPES: PeriodScope[] = ["dashboard", "transactions", "accounts", "consejos"];
-
 const DEFAULT_PERIOD: PeriodState = {
-  mode: "current",
+  span: "month",
+  anchor: null,
+  custom: false,
   customFrom: "",
   customTo: "",
 };
 
-const PeriodContext = createContext<PeriodContextValue | null>(null);
+const PeriodContext = createContext<PeriodValue | null>(null);
 
 function pad(n: number) {
   return String(n).padStart(2, "0");
@@ -73,7 +79,7 @@ function endOfMonth(year: number, month: number) {
 }
 
 export function resolvePeriodRange(
-  mode: PeriodMode,
+  mode: "current" | "previous" | "custom",
   customFrom: string,
   customTo: string,
   now = new Date(),
@@ -114,25 +120,11 @@ export function inDateRange(isoDate: string, range: DateRange) {
   return day >= range.from && day <= range.to;
 }
 
-export function periodLabel(mode: PeriodMode, range: DateRange) {
-  if (mode === "current") {
-    const [y, m] = range.from.split("-").map(Number);
-    return `Este mes · ${monthLabel(y, m)}`;
-  }
-  if (mode === "previous") {
-    const [y, m] = range.from.split("-").map(Number);
-    return `Mes anterior · ${monthLabel(y, m)}`;
-  }
-  return `Del ${range.from} al ${range.to}`;
-}
-
 /** Año/mes del final del rango (para presupuestos). */
 export function rangeAnchorMonth(range: DateRange) {
   const [y, m] = range.to.split("-").map(Number);
   return { year: y, month: m };
 }
-
-export type ChartSpan = "week" | "month" | "year";
 
 function startOfWeekMonday(d: Date) {
   const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -158,10 +150,11 @@ export function chartRangeFor(span: ChartSpan, anchor: Date): DateRange {
 }
 
 export function shiftChartAnchor(span: ChartSpan, anchor: Date, delta: number) {
+  if (span === "year") return new Date(anchor.getFullYear() + delta, 0, 1);
+  // Mes: siempre desde el día 1 para no saltar de mes (p. ej. 31 → 3 del siguiente).
+  if (span === "month") return new Date(anchor.getFullYear(), anchor.getMonth() + delta, 1);
   const next = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate());
-  if (span === "year") next.setFullYear(next.getFullYear() + delta);
-  else if (span === "month") next.setMonth(next.getMonth() + delta);
-  else next.setDate(next.getDate() + delta * 7);
+  next.setDate(next.getDate() + delta * 7);
   return next;
 }
 
@@ -187,17 +180,36 @@ export function chartRangeCaption(span: ChartSpan, range: DateRange, locale = "e
   return `${fromText} – ${toText}`;
 }
 
-function createDefaultPeriods(): Record<PeriodScope, PeriodState> {
-  return {
-    dashboard: { ...DEFAULT_PERIOD },
-    transactions: { ...DEFAULT_PERIOD },
-    accounts: { ...DEFAULT_PERIOD },
-    consejos: { ...DEFAULT_PERIOD },
-  };
+/** Texto corto del periodo (chip): mes y año, semana o año. */
+function spanCaption(span: ChartSpan, range: DateRange) {
+  if (span === "year") return chartRangeCaption("year", range);
+  if (span === "week") return chartRangeCaption("week", range);
+  const [y, m] = range.from.split("-").map(Number);
+  return monthLabel(y, m);
+}
+
+export function periodLabel(mode: PeriodMode, range: DateRange, span: ChartSpan = "month") {
+  if (mode === "current") {
+    const [y, m] = range.from.split("-").map(Number);
+    return `Este mes · ${monthLabel(y, m)}`;
+  }
+  if (mode === "previous") {
+    const [y, m] = range.from.split("-").map(Number);
+    return `Mes anterior · ${monthLabel(y, m)}`;
+  }
+  if (mode === "other") return spanCaption(span, range);
+  return `Del ${range.from} al ${range.to}`;
+}
+
+/** Si la fecha cae en el periodo de hoy, usa null para seguir al día actual. */
+function normalizeAnchor(span: ChartSpan, date: Date, now: Date): string | null {
+  const a = chartRangeFor(span, date).from;
+  const b = chartRangeFor(span, now).from;
+  return a === b ? null : toIso(date);
 }
 
 export function PeriodProvider({ children }: { children: ReactNode }) {
-  const [periods, setPeriods] = useState<Record<PeriodScope, PeriodState>>(createDefaultPeriods);
+  const [period, setPeriod] = useState<PeriodState>(DEFAULT_PERIOD);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -219,84 +231,106 @@ export function PeriodProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const updateScope = useCallback((scope: PeriodScope, patch: Partial<PeriodState>) => {
-    setPeriods((prev) => ({
-      ...prev,
-      [scope]: { ...prev[scope], ...patch },
-    }));
+  const patch = useCallback((next: Partial<PeriodState>) => {
+    setPeriod((prev) => ({ ...prev, ...next }));
   }, []);
 
-  const scopes = useMemo(() => {
+  const value = useMemo<PeriodValue>(() => {
     const now = new Date();
-    const result = {} as Record<PeriodScope, PeriodScopeValue>;
+    const { span, anchor, custom, customFrom, customTo } = period;
+    const hasCustom = custom && Boolean(customFrom) && Boolean(customTo);
+    const anchorBase = anchor ? new Date(`${anchor}T12:00:00`) : now;
 
-    for (const scope of PERIOD_SCOPES) {
-      const { mode, customFrom, customTo } = periods[scope];
-      const range = resolvePeriodRange(mode, customFrom, customTo, now);
-      const compareRange = shiftRangeBack(range);
-      const label = periodLabel(mode, range);
-      const { year, month } = rangeAnchorMonth(range);
-      const monthTitle = monthLabel(year, month);
+    const range = hasCustom
+      ? resolvePeriodRange("custom", customFrom, customTo, now)
+      : chartRangeFor(span, anchorBase);
+    const compareRange = shiftRangeBack(range);
 
-      const setMode = (next: PeriodMode) => {
-        if (next === "custom") {
-          const r = resolvePeriodRange("current", "", "", now);
-          updateScope(scope, {
-            mode: next,
-            customFrom: customFrom || r.from,
-            customTo: customTo || r.to,
-          });
-          return;
-        }
-        updateScope(scope, { mode: next });
-      };
-
-      const setCustomRange = (from: string, to: string) => {
-        updateScope(scope, { mode: "custom", customFrom: from, customTo: to });
-      };
-
-      const shiftMonth = (delta: number) => {
-        const { year: y, month: m } = rangeAnchorMonth(range);
-        const d = new Date(y, m - 1 + delta, 1);
-        const ny = d.getFullYear();
-        const nm = d.getMonth() + 1;
-        if (ny === now.getFullYear() && nm === now.getMonth() + 1) {
-          updateScope(scope, { mode: "current", customFrom: "", customTo: "" });
-          return;
-        }
-        updateScope(scope, {
-          mode: "custom",
-          customFrom: startOfMonth(ny, nm),
-          customTo: endOfMonth(ny, nm),
-        });
-      };
-
-      result[scope] = {
-        mode,
-        customFrom,
-        customTo,
-        range,
-        compareRange,
-        label,
-        monthTitle,
-        setMode,
-        setCustomRange,
-        shiftMonth,
-      };
+    let mode: PeriodMode = "other";
+    if (hasCustom) mode = "custom";
+    else if (span === "month") {
+      const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const monthStart = range.from;
+      if (monthStart === startOfMonth(now.getFullYear(), now.getMonth() + 1)) mode = "current";
+      else if (monthStart === startOfMonth(prev.getFullYear(), prev.getMonth() + 1)) mode = "previous";
     }
 
-    return result;
-    // tick fuerza recompute cuando el mes cambia con mode=current
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [periods, tick, updateScope]);
+    const { year, month } = rangeAnchorMonth(range);
+    const anchorDate = hasCustom ? new Date(year, month - 1, 1) : anchorBase;
+    const label = periodLabel(mode, range, span);
+    const shortLabel =
+      mode === "current"
+        ? "Este mes"
+        : mode === "previous"
+          ? "Mes anterior"
+          : mode === "custom"
+            ? "Rango"
+            : spanCaption(span, range);
 
-  const value = useMemo(() => ({ scopes }), [scopes]);
+    const setMode = (next: "current" | "previous" | "custom") => {
+      if (next === "custom") {
+        patch({
+          custom: true,
+          customFrom: customFrom || range.from,
+          customTo: customTo || range.to,
+        });
+        return;
+      }
+      if (next === "previous") {
+        const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        patch({ span: "month", anchor: toIso(prev), custom: false });
+        return;
+      }
+      patch({ span: "month", anchor: null, custom: false });
+    };
+
+    const setCustomRange = (from: string, to: string) => {
+      patch({ custom: true, customFrom: from, customTo: to });
+    };
+
+    const setSpan = (nextSpan: ChartSpan) => {
+      patch({
+        span: nextSpan,
+        custom: false,
+        anchor: normalizeAnchor(nextSpan, anchorDate, now),
+      });
+    };
+
+    const setAnchor = (date: Date) => {
+      patch({ custom: false, anchor: normalizeAnchor(span, date, now) });
+    };
+
+    const shiftPeriod = (delta: number) => {
+      const next = shiftChartAnchor(span, anchorDate, delta);
+      patch({ custom: false, anchor: normalizeAnchor(span, next, now) });
+    };
+
+    return {
+      mode,
+      span,
+      anchorDate,
+      customFrom,
+      customTo,
+      range,
+      compareRange,
+      label,
+      shortLabel,
+      monthTitle: monthLabel(year, month),
+      setMode,
+      setCustomRange,
+      setSpan,
+      setAnchor,
+      shiftPeriod,
+    };
+    // tick fuerza recompute cuando el día cambia con anchor=null
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [period, tick, patch]);
 
   return <PeriodContext.Provider value={value}>{children}</PeriodContext.Provider>;
 }
 
-export function usePeriod(scope: PeriodScope) {
+export function usePeriod() {
   const ctx = useContext(PeriodContext);
   if (!ctx) throw new Error("usePeriod debe usarse dentro de PeriodProvider");
-  return ctx.scopes[scope];
+  return ctx;
 }
